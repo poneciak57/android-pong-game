@@ -8,8 +8,9 @@ import androidx.navigation.compose.composable
 import androidx.navigation.navArgument
 import com.example.pong.ui.game.GameScreen
 import com.example.pong.ui.gameover.GameOverScreen
-import com.example.pong.ui.lobby.LobbyPlaceholderScreen
+import com.example.pong.ui.lobby.LobbyHostScreen
 import com.example.pong.ui.menu.MenuScreen
+import com.example.pong.ui.scan.ScanScreen
 import com.example.pong.ui.settings.SettingsScreen
 import com.example.pong.ui.stats.StatsScreen
 
@@ -19,21 +20,34 @@ fun AppNavigation(navController: NavHostController) {
 
         composable("menu") {
             MenuScreen(
-                onNewGame = { navController.navigate("lobby_placeholder") },
-                onJoin = { navController.navigate("lobby_placeholder") },
+                onNewGame = { navController.navigate("lobby_host") },
+                onJoin = { navController.navigate("scan_bt") },
                 onStats = { navController.navigate("stats") },
                 onSettings = { navController.navigate("settings") }
             )
         }
 
-        composable("lobby_placeholder") {
-            LobbyPlaceholderScreen(
-                onPlayLocal = {
-                    navController.navigate("game/LOCAL") {
-                        popUpTo("lobby_placeholder") { inclusive = true }
+        composable("lobby_host") {
+            LobbyHostScreen(
+                onConnected = {
+                    navController.navigate("game/HOST") {
+                        popUpTo("lobby_host") { inclusive = true }
                     }
                 },
-                onBack = { navController.popBackStack() }
+                onBack = { navController.popBackStack() },
+                onError = { navController.popBackStack() }
+            )
+        }
+
+        composable("scan_bt") {
+            ScanScreen(
+                onConnected = {
+                    navController.navigate("game/CLIENT") {
+                        popUpTo("scan_bt") { inclusive = true }
+                    }
+                },
+                onBack = { navController.popBackStack() },
+                onError = { navController.popBackStack() }
             )
         }
 
@@ -45,21 +59,28 @@ fun AppNavigation(navController: NavHostController) {
             GameScreen(
                 role = role,
                 onGameOver = { scoreHost, scoreClient, winner ->
-                    navController.navigate("game_over/$scoreHost/$scoreClient/$winner") {
+                    navController.navigate("game_over/$role/$scoreHost/$scoreClient/$winner") {
                         popUpTo("game/$role") { inclusive = true }
+                    }
+                },
+                onDisconnected = {
+                    navController.navigate("menu?disconnected=true") {
+                        popUpTo(0) { inclusive = true }
                     }
                 }
             )
         }
 
         composable(
-            route = "game_over/{scoreHost}/{scoreClient}/{winner}",
+            route = "game_over/{role}/{scoreHost}/{scoreClient}/{winner}",
             arguments = listOf(
+                navArgument("role") { type = NavType.StringType },
                 navArgument("scoreHost") { type = NavType.IntType },
                 navArgument("scoreClient") { type = NavType.IntType },
                 navArgument("winner") { type = NavType.StringType }
             )
         ) { backStackEntry ->
+            val role = backStackEntry.arguments?.getString("role") ?: "LOCAL"
             val scoreHost = backStackEntry.arguments?.getInt("scoreHost") ?: 0
             val scoreClient = backStackEntry.arguments?.getInt("scoreClient") ?: 0
             val winner = backStackEntry.arguments?.getString("winner") ?: "HOST"
@@ -68,14 +89,18 @@ fun AppNavigation(navController: NavHostController) {
                 scoreClient = scoreClient,
                 winner = winner,
                 onRematch = {
-                    navController.navigate("game/LOCAL") {
-                        popUpTo("game_over/$scoreHost/$scoreClient/$winner") { inclusive = true }
+                    val rematchDest = when (role) {
+                        "HOST" -> "lobby_host"
+                        "CLIENT" -> "scan_bt"
+                        else -> "game/LOCAL"
+                    }
+                    navController.navigate(rematchDest) {
+                        popUpTo("game_over/$role/$scoreHost/$scoreClient/$winner") { inclusive = true }
                     }
                 },
                 onMenu = {
                     navController.navigate("menu") {
-                        popUpTo("menu") { inclusive = false }
-                        launchSingleTop = true
+                        popUpTo(0) { inclusive = true }
                     }
                 }
             )
@@ -87,6 +112,26 @@ fun AppNavigation(navController: NavHostController) {
 
         composable("settings") {
             SettingsScreen(onBack = { navController.popBackStack() })
+        }
+
+        // Menu with optional disconnect message
+        composable(
+            route = "menu?disconnected={disconnected}",
+            arguments = listOf(
+                navArgument("disconnected") {
+                    type = NavType.BoolType
+                    defaultValue = false
+                }
+            )
+        ) { backStackEntry ->
+            val showDisconnected = backStackEntry.arguments?.getBoolean("disconnected") ?: false
+            MenuScreen(
+                onNewGame = { navController.navigate("lobby_host") },
+                onJoin = { navController.navigate("scan_bt") },
+                onStats = { navController.navigate("stats") },
+                onSettings = { navController.navigate("settings") },
+                showDisconnectedMessage = showDisconnected
+            )
         }
     }
 }

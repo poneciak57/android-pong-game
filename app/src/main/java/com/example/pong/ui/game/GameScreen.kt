@@ -32,21 +32,45 @@ import com.example.pong.model.GamePhase
 fun GameScreen(
     role: String,
     onGameOver: (scoreHost: Int, scoreClient: Int, winner: String) -> Unit,
+    onDisconnected: () -> Unit,
     vm: GameViewModel = viewModel()
 ) {
     val gameState by vm.gameState.collectAsState()
     var showPause by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
-        vm.startGame()
+        vm.startGame(role)
         vm.navEvents.collect { event ->
             when (event) {
                 is GameNavEvent.GameOver ->
                     onGameOver(event.scoreHost, event.scoreClient, event.winner)
                 is GameNavEvent.Quit ->
                     onGameOver(gameState.scoreHost, gameState.scoreClient, "HOST")
+                is GameNavEvent.Disconnected ->
+                    onDisconnected()
             }
         }
+    }
+
+    // Perspective: CLIENT sees own paddle at bottom, opponent at top, ball Y flipped
+    val isClient = role == "CLIENT"
+    val displayBallY = if (isClient) 1f - gameState.ballY else gameState.ballY
+    val myPaddleX = if (isClient) gameState.clientPaddleX else gameState.hostPaddleX
+    val opponentPaddleX = if (isClient) gameState.hostPaddleX else gameState.clientPaddleX
+    val myScore = if (isClient) gameState.scoreClient else gameState.scoreHost
+    val opponentScore = if (isClient) gameState.scoreHost else gameState.scoreClient
+
+    // Touch input only active in LOCAL mode (gyroscope handles HOST/CLIENT)
+    val touchModifier = if (role == "LOCAL") {
+        Modifier.pointerInput(Unit) {
+            detectDragGestures { change, _ ->
+                change.consume()
+                val normalizedX = change.position.x / size.width.toFloat()
+                vm.updateHostPaddle(normalizedX)
+            }
+        }
+    } else {
+        Modifier
     }
 
     Box(
@@ -54,17 +78,10 @@ fun GameScreen(
             .fillMaxSize()
             .background(Color.Black)
     ) {
-        // Game canvas — drag controls host paddle
         Canvas(
             modifier = Modifier
                 .fillMaxSize()
-                .pointerInput(Unit) {
-                    detectDragGestures { change, _ ->
-                        change.consume()
-                        val normalizedX = change.position.x / size.width.toFloat()
-                        vm.updateHostPaddle(normalizedX)
-                    }
-                }
+                .then(touchModifier)
         ) {
             val w = size.width
             val h = size.height
@@ -77,21 +94,21 @@ fun GameScreen(
                 strokeWidth = 2f
             )
 
-            // Client paddle (top)
+            // Opponent paddle (top)
             drawRect(
                 color = Color.White,
                 topLeft = Offset(
-                    x = gameState.clientPaddleX * w,
+                    x = opponentPaddleX * w,
                     y = GameEngine.CLIENT_PADDLE_Y * h
                 ),
                 size = Size(GameEngine.PADDLE_WIDTH * w, GameEngine.PADDLE_HEIGHT * h)
             )
 
-            // Host paddle (bottom)
+            // My paddle (bottom)
             drawRect(
                 color = Color.White,
                 topLeft = Offset(
-                    x = gameState.hostPaddleX * w,
+                    x = myPaddleX * w,
                     y = GameEngine.HOST_PADDLE_Y * h
                 ),
                 size = Size(GameEngine.PADDLE_WIDTH * w, GameEngine.PADDLE_HEIGHT * h)
@@ -101,13 +118,13 @@ fun GameScreen(
             drawCircle(
                 color = Color.White,
                 radius = GameEngine.BALL_RADIUS * minOf(w, h),
-                center = Offset(gameState.ballX * w, gameState.ballY * h)
+                center = Offset(gameState.ballX * w, displayBallY * h)
             )
         }
 
-        // HUD — score (client top : host bottom)
+        // HUD — score: opponent top : me bottom (standard Pong display)
         Text(
-            text = "${gameState.scoreClient}  :  ${gameState.scoreHost}",
+            text = "$opponentScore  :  $myScore",
             fontSize = 28.sp,
             color = Color.White,
             modifier = Modifier
