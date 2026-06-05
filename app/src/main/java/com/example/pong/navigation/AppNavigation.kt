@@ -1,5 +1,9 @@
 package com.example.pong.navigation
 
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.runtime.Composable
 import androidx.navigation.NavHostController
 import androidx.navigation.NavType
@@ -12,11 +16,34 @@ import com.example.pong.ui.lobby.LobbyHostScreen
 import com.example.pong.ui.menu.MenuScreen
 import com.example.pong.ui.scan.ScanScreen
 import com.example.pong.ui.settings.SettingsScreen
+import com.example.pong.ui.splash.SplashScreen
 import com.example.pong.ui.stats.StatsScreen
+
+private val enterTransition = slideInHorizontally(initialOffsetX = { it }) + fadeIn(initialAlpha = 0f)
+private val exitTransition = slideOutHorizontally(targetOffsetX = { -it }) + fadeOut()
+private val popEnterTransition = slideInHorizontally(initialOffsetX = { -it }) + fadeIn(initialAlpha = 0f)
+private val popExitTransition = slideOutHorizontally(targetOffsetX = { it }) + fadeOut()
 
 @Composable
 fun AppNavigation(navController: NavHostController) {
-    NavHost(navController = navController, startDestination = "menu") {
+    NavHost(
+        navController = navController,
+        startDestination = "splash",
+        enterTransition = { enterTransition },
+        exitTransition = { exitTransition },
+        popEnterTransition = { popEnterTransition },
+        popExitTransition = { popExitTransition }
+    ) {
+
+        composable("splash") {
+            SplashScreen(
+                onReady = {
+                    navController.navigate("menu") {
+                        popUpTo("splash") { inclusive = true }
+                    }
+                }
+            )
+        }
 
         composable("menu") {
             MenuScreen(
@@ -85,6 +112,7 @@ fun AppNavigation(navController: NavHostController) {
             val scoreClient = backStackEntry.arguments?.getInt("scoreClient") ?: 0
             val winner = backStackEntry.arguments?.getString("winner") ?: "HOST"
             GameOverScreen(
+                role = role,
                 scoreHost = scoreHost,
                 scoreClient = scoreClient,
                 winner = winner,
@@ -114,7 +142,6 @@ fun AppNavigation(navController: NavHostController) {
             SettingsScreen(onBack = { navController.popBackStack() })
         }
 
-        // Menu with optional disconnect message
         composable(
             route = "menu?disconnected={disconnected}",
             arguments = listOf(

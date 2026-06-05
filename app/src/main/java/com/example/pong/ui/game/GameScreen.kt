@@ -1,11 +1,14 @@
 package com.example.pong.ui.game
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
@@ -13,6 +16,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -38,6 +42,11 @@ fun GameScreen(
     val gameState by vm.gameState.collectAsState()
     var showPause by remember { mutableStateOf(false) }
 
+    var lastMyScore by remember { mutableIntStateOf(0) }
+    var myScorePulsed by remember { mutableStateOf(false) }
+    var lastOppScore by remember { mutableIntStateOf(0) }
+    var oppScorePulsed by remember { mutableStateOf(false) }
+
     LaunchedEffect(Unit) {
         vm.startGame(role)
         vm.navEvents.collect { event ->
@@ -52,7 +61,6 @@ fun GameScreen(
         }
     }
 
-    // Perspective: CLIENT sees own paddle at bottom, opponent at top, ball Y flipped
     val isClient = role == "CLIENT"
     val displayBallY = if (isClient) 1f - gameState.ballY else gameState.ballY
     val myPaddleX = if (isClient) gameState.clientPaddleX else gameState.hostPaddleX
@@ -60,7 +68,34 @@ fun GameScreen(
     val myScore = if (isClient) gameState.scoreClient else gameState.scoreHost
     val opponentScore = if (isClient) gameState.scoreHost else gameState.scoreClient
 
-    // Touch input only active in LOCAL mode (gyroscope handles HOST/CLIENT)
+    LaunchedEffect(myScore) {
+        if (myScore > lastMyScore) {
+            lastMyScore = myScore
+            myScorePulsed = true
+            kotlinx.coroutines.delay(500)
+            myScorePulsed = false
+        }
+    }
+    LaunchedEffect(opponentScore) {
+        if (opponentScore > lastOppScore) {
+            lastOppScore = opponentScore
+            oppScorePulsed = true
+            kotlinx.coroutines.delay(500)
+            oppScorePulsed = false
+        }
+    }
+
+    val myScoreColor by animateColorAsState(
+        targetValue = if (myScorePulsed) Color(0xFF4CAF50) else Color.White,
+        animationSpec = tween(250),
+        label = "my_score_color"
+    )
+    val oppScoreColor by animateColorAsState(
+        targetValue = if (oppScorePulsed) Color(0xFFF44336) else Color.White,
+        animationSpec = tween(250),
+        label = "opp_score_color"
+    )
+
     val touchModifier = if (role == "LOCAL") {
         Modifier.pointerInput(Unit) {
             detectDragGestures { change, _ ->
@@ -86,7 +121,6 @@ fun GameScreen(
             val w = size.width
             val h = size.height
 
-            // Center line
             drawLine(
                 color = Color.Gray,
                 start = Offset(0f, h / 2f),
@@ -94,27 +128,18 @@ fun GameScreen(
                 strokeWidth = 2f
             )
 
-            // Opponent paddle (top)
             drawRect(
                 color = Color.White,
-                topLeft = Offset(
-                    x = opponentPaddleX * w,
-                    y = GameEngine.CLIENT_PADDLE_Y * h
-                ),
+                topLeft = Offset(opponentPaddleX * w, GameEngine.CLIENT_PADDLE_Y * h),
                 size = Size(GameEngine.PADDLE_WIDTH * w, GameEngine.PADDLE_HEIGHT * h)
             )
 
-            // My paddle (bottom)
             drawRect(
                 color = Color.White,
-                topLeft = Offset(
-                    x = myPaddleX * w,
-                    y = GameEngine.HOST_PADDLE_Y * h
-                ),
+                topLeft = Offset(myPaddleX * w, GameEngine.HOST_PADDLE_Y * h),
                 size = Size(GameEngine.PADDLE_WIDTH * w, GameEngine.PADDLE_HEIGHT * h)
             )
 
-            // Ball
             drawCircle(
                 color = Color.White,
                 radius = GameEngine.BALL_RADIUS * minOf(w, h),
@@ -122,17 +147,17 @@ fun GameScreen(
             )
         }
 
-        // HUD — score: opponent top : me bottom (standard Pong display)
-        Text(
-            text = "$opponentScore  :  $myScore",
-            fontSize = 28.sp,
-            color = Color.White,
+        Row(
             modifier = Modifier
                 .align(Alignment.TopCenter)
-                .padding(top = 8.dp)
-        )
+                .padding(top = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(text = "$opponentScore", fontSize = 28.sp, color = oppScoreColor)
+            Text(text = "  :  ", fontSize = 28.sp, color = Color.White)
+            Text(text = "$myScore", fontSize = 28.sp, color = myScoreColor)
+        }
 
-        // Pause button
         Text(
             text = "⏸",
             fontSize = 22.sp,

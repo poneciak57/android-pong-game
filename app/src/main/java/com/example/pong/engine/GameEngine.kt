@@ -10,6 +10,11 @@ import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.math.sqrt
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
+
+enum class AudioEvent { HIT, WALL }
 
 class GameEngine(val scoreLimit: Int = 7) {
 
@@ -26,6 +31,9 @@ class GameEngine(val scoreLimit: Int = 7) {
 
     private val _state = MutableStateFlow(GameState())
     val state: StateFlow<GameState> = _state.asStateFlow()
+
+    private val _audioEvents = MutableSharedFlow<AudioEvent>(extraBufferCapacity = 4)
+    val audioEvents: SharedFlow<AudioEvent> = _audioEvents.asSharedFlow()
 
     // Mutable physics vars (not in StateFlow for performance — emitted each frame)
     private var ballX = 0.5f
@@ -77,9 +85,11 @@ class GameEngine(val scoreLimit: Int = 7) {
         if (ballX - BALL_RADIUS < 0f) {
             ballX = BALL_RADIUS
             ballVx = abs(ballVx)
+            _audioEvents.tryEmit(AudioEvent.WALL)
         } else if (ballX + BALL_RADIUS > 1f) {
             ballX = 1f - BALL_RADIUS
             ballVx = -abs(ballVx)
+            _audioEvents.tryEmit(AudioEvent.WALL)
         }
 
         // Host paddle collision (bottom of screen, y ≈ 0.88)
@@ -94,6 +104,7 @@ class GameEngine(val scoreLimit: Int = 7) {
                 ballVx += hitOffset * 0.3f
                 speed = minOf(speed * SPEED_MULTIPLIER, MAX_SPEED)
                 normalizeToSpeed()
+                _audioEvents.tryEmit(AudioEvent.HIT)
             }
         }
 
@@ -109,6 +120,7 @@ class GameEngine(val scoreLimit: Int = 7) {
                 ballVx += hitOffset * 0.3f
                 speed = minOf(speed * SPEED_MULTIPLIER, MAX_SPEED)
                 normalizeToSpeed()
+                _audioEvents.tryEmit(AudioEvent.HIT)
             }
         }
 

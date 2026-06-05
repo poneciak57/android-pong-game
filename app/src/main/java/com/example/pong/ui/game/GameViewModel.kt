@@ -6,6 +6,9 @@ import android.hardware.SensorManager
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.pong.PongApp
+import com.example.pong.audio.AudioController
+import com.example.pong.db.GameRecord
+import com.example.pong.engine.AudioEvent
 import com.example.pong.engine.GameEngine
 import com.example.pong.model.GamePhase
 import com.example.pong.model.GameState
@@ -36,10 +39,8 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
     private val prefs = app.getSharedPreferences("pong_prefs", Context.MODE_PRIVATE)
     private val scoreLimit = prefs.getInt("score_limit", 7)
 
-    // For LOCAL mode — direct engine access
     private val localEngine = GameEngine(scoreLimit)
 
-    // Shared game state (from engine or repository)
     private val _gameState = MutableStateFlow(GameState())
     val gameState: StateFlow<GameState> = _gameState.asStateFlow()
 
@@ -49,11 +50,15 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
     private var gameLoopJob: Job? = null
     private var gameRepository: GameRepository? = null
 
-    // -------------------------------------------------------------------------
-    // Public API called from GameScreen
-    // -------------------------------------------------------------------------
+    private val audioController = AudioController(app)
+    private var gameStartMs = 0L
+    private var lastScoreHost = 0
+    private var lastScoreClient = 0
 
     fun startGame(role: String) {
+        gameStartMs = System.currentTimeMillis()
+        lastScoreHost = 0
+        lastScoreClient = 0
         when (role) {
             "LOCAL" -> startLocalGame()
             "HOST", "CLIENT" -> startBtGame(role)
@@ -61,7 +66,6 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun updateHostPaddle(normalizedX: Float) {
-        // Only used in LOCAL mode (touch controls)
         localEngine.updateHostPaddle(normalizedX - GameEngine.PADDLE_WIDTH / 2f)
     }
 
@@ -85,19 +89,26 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
         super.onCleared()
         gameLoopJob?.cancel()
         gameRepository?.stop()
+        audioController.release()
     }
-
-    // -------------------------------------------------------------------------
-    // LOCAL mode
-    // -------------------------------------------------------------------------
 
     private fun startLocalGame() {
         gameLoopJob?.cancel()
         localEngine.reset()
 
-        // Forward engine state to shared _gameState
         viewModelScope.launch {
-            localEngine.state.collect { _gameState.value = it }
+            localEngine.state.collect { state ->
+                checkAudioEvents(state)
+                _gameState.value = state
+            }
+        }
+        viewModelScope.launch {
+            localEngine.audioEvents.collect { event ->
+                when (event) {
+                    AudioEvent.HIT -> audioController.playHit()
+                    AudioEvent.WALL -> audioController.playWall()
+                }
+            }
         }
 
         gameLoopJob = viewModelScope.launch {
@@ -111,7 +122,6 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
                 val state = _gameState.value
                 when (state.phase) {
                     GamePhase.PLAYING -> {
-                        // CPU controls client paddle in local mode
                         val cpuTarget = state.ballX - GameEngine.PADDLE_WIDTH / 2f
                         val newClientX = state.clientPaddleX +
                                 (cpuTarget - state.clientPaddleX) * 0.05f * (dt * 60f)
@@ -135,12 +145,15 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
             Winner.CLIENT -> "CLIENT"
             Winner.NONE -> "HOST"
         }
+        audioController.playWin()
+        saveGameRecord(
+            myScore = state.scoreHost,
+            oppScore = state.scoreClient,
+            won = state.winner == Winner.HOST,
+            btDeviceName = "LOCAL"
+        )
         _navEvents.tryEmit(GameNavEvent.GameOver(state.scoreHost, state.scoreClient, winnerStr))
     }
-
-    // -------------------------------------------------------------------------
-    // BT mode (HOST / CLIENT)
-    // -------------------------------------------------------------------------
 
     private fun startBtGame(role: String) {
         val app = getApplication<PongApp>()
@@ -163,12 +176,13 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
         )
         gameRepository = repo
 
-        // Forward repo state to shared _gameState
         viewModelScope.launch {
-            repo.gameState.collect { _gameState.value = it }
+            repo.gameState.collect { state ->
+                checkAudioEvents(state)
+                _gameState.value = state
+            }
         }
 
-        // Handle repo events — guard ensures only first event is processed
         val btEventHandled = AtomicBoolean(false)
         viewModelScope.launch {
             repo.events.collect { event ->
@@ -180,6 +194,15 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
                             Winner.CLIENT -> "CLIENT"
                             Winner.NONE -> "HOST"
                         }
+                        val iWon = (role == "HOST" && event.winner == Winner.HOST) ||
+                                   (role == "CLIENT" && event.winner == Winner.CLIENT)
+                        if (iWon) audioController.playWin() else audioController.playLose()
+                        saveGameRecord(
+                            myScore = if (role == "HOST") event.scoreHost else event.scoreClient,
+                            oppScore = if (role == "HOST") event.scoreClient else event.scoreHost,
+                            won = iWon,
+                            btDeviceName = btManager.connectedDeviceName.ifBlank { "Unknown" }
+                        )
                         _navEvents.tryEmit(
                             GameNavEvent.GameOver(event.scoreHost, event.scoreClient, winnerStr)
                         )
@@ -193,5 +216,31 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
         }
 
         repo.start()
+    }
+
+    private fun checkAudioEvents(state: GameState) {
+        if (state.scoreHost != lastScoreHost || state.scoreClient != lastScoreClient) {
+            if (state.scoreHost != lastScoreHost || state.scoreClient != lastScoreClient) {
+                audioController.playPoint()
+            }
+            lastScoreHost = state.scoreHost
+            lastScoreClient = state.scoreClient
+        }
+    }
+
+    private fun saveGameRecord(myScore: Int, oppScore: Int, won: Boolean, btDeviceName: String) {
+        val duration = ((System.currentTimeMillis() - gameStartMs) / 1000).toInt()
+        viewModelScope.launch {
+            getApplication<PongApp>().statsRepository.saveGame(
+                GameRecord(
+                    playedAt = System.currentTimeMillis(),
+                    myScore = myScore,
+                    oppScore = oppScore,
+                    won = won,
+                    durationSeconds = duration,
+                    btDeviceName = btDeviceName
+                )
+            )
+        }
     }
 }
